@@ -1,0 +1,6 @@
+historial/
+*.resp
+*.db
+*.tmp
+.env*
+node_modules/
