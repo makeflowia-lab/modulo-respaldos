@@ -19,6 +19,8 @@ function ghFalso() {
     return A.has(f) ? r(200, { sha: A.get(f).sha }) : r(404, {});
   }; return g;
 }
+// lee dentro de la transacción abierta en pg, sin abrir otra
+const postgresSuelto = async (pg, P) => { const q = pg.query.bind(pg); pg.query = (t, p) => /^(BEGIN|COMMIT)$/.test(t) ? q('SELECT 1') : q(t, p); try { return await P.bitacora(); } finally { pg.query = q; } };
 // ---- recorrido común a cualquier base
 async function recorrido(nombre, base, ej, cuenta, T1, T2) {
   console.log(nombre); const almacen = carpeta(path.join(T, nombre)), R = crearRespaldos({ base, almacen, clave });
@@ -37,9 +39,17 @@ async function recorrido(nombre, base, ej, cuenta, T1, T2) {
   const f = path.join(T, nombre, 'respaldos', a.id + '.resp'), crudo = fs.readFileSync(f);
   ok('guardado cifrado', !crudo.includes('ñandú') && !crudo.includes('uno'));
   ok('con otra clave no abre', /otra clave/.test(await falla(() => crearRespaldos({ base, almacen, clave: otra }).restaurar(a.id, 'RESTAURAR'))));
+  const nB = (await R.bitacora()).total; ok('con otra clave no anota ni crea, y la bitácora sigue íntegra', /otra clave/.test(await falla(() => crearRespaldos({ base, almacen, clave: otra }).crear('x'))) && (await R.bitacora()).total === nB && (await R.bitacora()).integra);
   crudo[40] ^= 1; fs.writeFileSync(f, crudo); ok('rechaza un respaldo modificado', /dañado/.test(await falla(() => R.restaurar(a.id, 'RESTAURAR')))); crudo[40] ^= 1; fs.writeFileSync(f, crudo);
   fs.copyFileSync(f, path.join(T, nombre, 'respaldos', l[0].id + '.resp')); ok('rechaza un respaldo cambiado por otro', /dañado/.test(await falla(() => R.restaurar(l[0].id, 'RESTAURAR'))));
   ok('rechaza rutas ajenas', /no válido/.test(await falla(() => R.restaurar('../../x', 'RESTAURAR'))));
+  const bt = await R.bitacora(), fr = bt.filas.map(x => `${x.usuario}|${x.accion}|${x.resultado}`);
+  ok('bitácora íntegra tras restaurar', bt.integra && bt.total > 10, bt.causa); ok('dice quién, qué y resultado', fr.includes('Ana|Restaurar|completó') && fr.includes('Ana|Crear respaldo|inició') && fr.includes('Sin identificar|Probar restauración|completó'), fr.join(' ; '));
+  ok('anota también los intentos fallidos', bt.filas.some(x => x.resultado === 'falló' && /RESTAURAR/.test(x.detalle)) && bt.filas.some(x => x.resultado === 'falló' && /dañado/.test(x.detalle)));
+  ok('restaurar dice qué cambió y cuándo', bt.filas.some(x => x.accion === 'Restaurar' && /\+1.*−1|−1.*\+1/.test(x.detalle) && Math.abs(Date.now() - new Date(x.fecha)) < 60000));
+  const TB = nombre === 'postgres' ? 'respaldos.bitacora' : 'respaldos_bitacora';
+  for (const s of [`UPDATE ${TB} SET usuario='otro'`, `DELETE FROM ${TB}`, nombre === 'postgres' ? `TRUNCATE ${TB}` : `INSERT OR REPLACE INTO ${TB} SELECT num,fecha,'otro',accion,resultado,respaldo,detalle,origen,operacion,previo,sello FROM ${TB}`]) ok('la base rechaza ' + s.slice(0, 26), /inmutable/.test(await falla(() => ej(s))));
+  ok('la bitácora no entra al respaldo', !Object.keys(a.tablas).some(t => /bitacora/.test(t)));
   await ej('ALTER TABLE exp ADD COLUMN extra TEXT'); ok('si cambió la estructura, no toca nada', /estructura/.test(await falla(() => R.restaurar(a.id, 'RESTAURAR'))) && await cuenta('citas') === 0);
   return R;
 }
@@ -69,8 +79,20 @@ try {
   ok('formulario simple no puede ordenar', (await post('restaurar', {}, { 'content-type': 'text/plain' })).status === 403);
   ok('restaurar exige la palabra en el servidor', (await post('restaurar', { id: s1.id })).status === 409); ok('GET no restaura', (await p('restaurar')).status === 404);
   ok('error interno no revela detalles', !/secreto/.test(await (await crearRutas({ respaldos: { lista() { throw Error('secreto'); } }, autorizar: () => 'a' })(new Request('https://x/lista'))).text()));
+  const hb = await (await p('bitacora')).json(); ok('ruta de bitácora con navegador y origen', hb.integra && hb.filas.length > 0); await post('crear', { mensaje: 'con origen' }, { 'user-agent': 'Navegador X' }); ok('anota desde dónde', /Navegador X/.test((await R.bitacora()).filas[0].origen)); quien = null; ok('sin administrar no se ve la bitácora', (await p('bitacora')).status === 403); quien = 'Ana';
   ok('autorizar es obligatorio', /autorizar/.test(await falla(async () => crearRutas({ respaldos: R })))); ok('clave débil se rechaza', /64/.test(await falla(() => crearRespaldos({ base: bs, almacen: carpeta(path.join(T, 'q')), clave: '123' }).crear('x'))));
   ok('tope de tamaño', /MB/.test(await falla(() => crearRespaldos({ base: bs, almacen: carpeta(path.join(T, 'q')), clave, maxMB: 0 }).crear('x')))); db.close();
+
+  // ---- alteraciones de la bitácora con acceso total a la base
+  console.log('bitácora'); const B = path.join(T, 'b.db'), B2 = path.join(T, 'b2.db'), bd = new DatabaseSync(B); bd.exec('CREATE TABLE t(id INTEGER PRIMARY KEY); INSERT INTO t VALUES(1)');
+  const ab = (x = B2) => crearRespaldos({ base: sqlite(() => new DatabaseSync(B), { bitacora: () => new DatabaseSync(x) }), almacen: carpeta(path.join(T, 'bb')), clave }), Q = ab(); await Q.crear('1'); await Q.crear('2'); const f1 = await Q.lista(); bd.exec('DELETE FROM t'); await Q.restaurar(f1[1].id, 'RESTAURAR', { nombre: 'Luz', id: '7' });
+  ok('bitácora en base aparte', (await Q.bitacora()).integra && (await Q.bitacora()).filas[0].usuario === 'Luz (7)' && !bd.prepare("SELECT 1 FROM sqlite_master WHERE name='respaldos_bitacora'").get());
+  const altera = async (s, n) => { const c = path.join(T, n); fs.copyFileSync(B2, c); const d = new DatabaseSync(c); for (const x of ['modificar', 'borrar', 'reemplazar']) d.exec(`DROP TRIGGER respaldos_bitacora_${x}`); d.exec(s); d.close(); return ab(c); };
+  ok('detecta si cambian al responsable', !(await (await altera("UPDATE respaldos_bitacora SET usuario='otro' WHERE num=6", 'c1')).bitacora()).integra); ok('detecta si borran uno de en medio', !(await (await altera('DELETE FROM respaldos_bitacora WHERE num=2', 'c2')).bitacora()).integra);
+  ok('detecta si borran los últimos', /Falta/.test((await (await altera('DELETE FROM respaldos_bitacora WHERE num>3', 'c3')).bitacora()).causa)); ok('detecta si la vacían', /Falta/.test((await (await altera('DELETE FROM respaldos_bitacora', 'c4')).bitacora()).causa));
+  ok('sin protección no respalda', /desactivada/.test(await falla(async () => (await altera('SELECT 1', 'c5')).crear('x'))));
+  ok('si no puede anotar, no restaura', (await falla(() => crearRespaldos({ base: sqlite(() => new DatabaseSync(B), { bitacora: () => { throw Error('sin bitácora'); } }), almacen: carpeta(path.join(T, 'bb')), clave }).restaurar(f1[0].id, 'RESTAURAR'))) === 'sin bitácora' && (await Q.lista()).length === 3);
+  const Z = sqlite(() => new DatabaseSync(B), { bitacora: () => new DatabaseSync(B2) }); let cuantas = 0; const Y = crearRespaldos({ base: { ...Z, transaccion: (o, f) => Z.transaccion(o, tx => f({ ...tx, anotar: () => { cuantas++; throw Error('se cayó'); } })) }, almacen: carpeta(path.join(T, 'bb')), clave }); bd.exec('DELETE FROM t'); await falla(() => Y.restaurar(f1[1].id, 'RESTAURAR')); ok('si falla al cerrar la bitácora, la restauración se deshace', cuantas === 1 && bd.prepare('SELECT count(*) c FROM t').get().c === 0 && (await Q.bitacora()).filas[0].resultado === 'falló'); bd.close();
 
   // ---- Postgres real (PGlite)
   if (process.env.PGLITE) {
@@ -82,7 +104,7 @@ try {
       INSERT INTO exp(id,nota,padre) VALUES(2,'ñandú''s',1),(1,'uno',NULL);
       INSERT INTO citas(e,"Rara ""col",ts,d,j,a,n,f,b,u,i,c,ok) VALUES(2,'hola','2026-12-01 10:00:00.123456-06','2026-12-07','{"a":[1,null,"\\u00f1"]}',ARRAY['x,y','"q"',NULL,''],12345678901234567890.123456789,0.1::float8+0.2,'\\x00ff','a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11','1 mon 2 days 03:04:05','ab',NULL)`);
     const bp = postgres(pg), cp = async t => Number((await pg.query(`SELECT count(*) c FROM ${t}`)).rows[0].c); let cola = Promise.resolve();
-    const serie = { transaccion: (o, f) => { const p = cola.then(() => bp.transaccion(o, f)); cola = p.catch(() => {}); return p; } }; // PGlite tiene una sola conexión
+    const enCola = f => { const p = cola.then(f); cola = p.catch(() => {}); return p; }, serie = { transaccion: (o, f) => enCola(() => bp.transaccion(o, f)), anotar: h => enCola(() => bp.anotar(h)), leerBitacora: () => enCola(() => bp.leerBitacora()) }; // PGlite tiene una sola conexión
     const P = await recorrido('postgres', serie, s => pg.exec(s), cp, 'public.exp', 'public.citas');
     await pg.exec(`TRUNCATE exp CASCADE; INSERT INTO exp(id,nota) VALUES(5,'x'); INSERT INTO citas(e) VALUES(5)`); const s5 = await P.crear('cinco'), ult = async () => Number((await pg.query("SELECT last_value v FROM citas_id_seq")).rows[0].v), u1 = await ult();
     await P.restaurar(s5.id, 'RESTAURAR'); await pg.exec('INSERT INTO citas(e) VALUES(5)'); ok('los contadores no retroceden', await ult() === u1 + 1);
@@ -92,8 +114,13 @@ try {
     await pg.exec(`CREATE TABLE m1(id int primary key, o int); CREATE TABLE m2(id int primary key, o int REFERENCES m1(id)); ALTER TABLE m1 ADD FOREIGN KEY(o) REFERENCES m2(id)`); const ci = await P.crear('círculo'); ok('tablas en círculo: avisa al respaldar', /círculo/.test(ci.avisos[0] || '') && /círculo/.test(await falla(() => P.probar(ci.id)))); await pg.exec('DROP TABLE m1 CASCADE; DROP TABLE m2');
     await pg.exec(`CREATE TABLE ancha(${Array.from({ length: 150 }, (_, i) => 'c' + i + ' text').join(',')}); INSERT INTO ancha(c0,c149) VALUES('a','z')`); const w = await P.crear('ancha'); await pg.exec('DELETE FROM ancha'); await P.restaurar(w.id, 'RESTAURAR'); ok('tabla de 150 columnas', (await pg.query('SELECT c0,c149 FROM ancha')).rows[0]?.c149 === 'z'); await pg.exec('DROP TABLE ancha');
     const X = crearRespaldos({ base: postgres(pg, { excluir: ['citas'] }), almacen: carpeta(path.join(T, 'px')), clave }), x1 = await X.crear('s'); ok('lo excluido con CASCADE no se borra a escondidas', /fuera/.test(await falla(() => X.restaurar(x1.id, 'RESTAURAR'))) && await cp('citas') === 2);
-    await pg.exec(`ALTER TABLE exp ENABLE ROW LEVEL SECURITY; CREATE ROLE limitado; GRANT SELECT ON ALL TABLES IN SCHEMA public TO limitado; CREATE POLICY p ON exp TO limitado USING(id=1); SET ROLE limitado`); const m4 = await falla(() => P.crear('rls')); await pg.exec('RESET ROLE'); ok('RLS que oculta renglones: se niega en vez de respaldar a medias', /RLS/.test(m4), m4);
-    let suelta = 0; const pool = { connect: async () => ({ query: (...a) => pg.query(...a), release: () => suelta++ }) }; await crearRespaldos({ base: postgres(pool), almacen: carpeta(path.join(T, 'pool')), clave }).crear('p'); ok('con Pool libera la conexión', suelta === 1);
+    await pg.exec(`ALTER TABLE exp ENABLE ROW LEVEL SECURITY; CREATE ROLE limitado; GRANT SELECT ON ALL TABLES IN SCHEMA public TO limitado; GRANT USAGE ON SCHEMA respaldos TO limitado; GRANT SELECT, INSERT ON respaldos.bitacora TO limitado; CREATE POLICY p ON exp TO limitado USING(id=1); SET ROLE limitado`); const m4 = await falla(() => P.crear('rls')); await pg.exec('RESET ROLE'); ok('RLS que oculta renglones: se niega en vez de respaldar a medias', /RLS/.test(m4), m4);
+    ok('usuario limitado puede anotar', (await P.bitacora()).filas.some(x => /RLS/.test(x.detalle)) && (await P.bitacora()).integra);
+    await pg.exec(`SET session_replication_role='replica'`); const m6 = await falla(() => pg.exec('DELETE FROM respaldos.bitacora')); await pg.exec(`SET session_replication_role='origin'`); ok('ni apagando disparadores de la sesión se borra', /inmutable/.test(m6));
+    await pg.exec('ALTER TABLE respaldos.bitacora DISABLE TRIGGER inmutable_fila'); const nL = (await P.lista()).length; ok('si alguien quita la protección, el módulo se detiene', /desactivada/.test(await falla(() => P.crear('z'))) && (await P.lista()).length === nL);
+    await pg.exec(`BEGIN; UPDATE respaldos.bitacora SET usuario='otro' WHERE num=3`); ok('detecta un renglón alterado', /renglón 3/.test((await postgresSuelto(pg, P)).causa)); await pg.exec('ROLLBACK');
+    await pg.exec('ALTER TABLE respaldos.bitacora ENABLE ALWAYS TRIGGER inmutable_fila');
+    let suelta = 0; let tomadas = 0; const pool = { connect: async () => (tomadas++, { query: (...a) => pg.query(...a), release: () => suelta++ }) }; await crearRespaldos({ base: postgres(pool), almacen: carpeta(path.join(T, 'pool')), clave }).crear('p'); ok('con Pool libera todas las conexiones', suelta === tomadas && suelta > 0, suelta + '/' + tomadas);
     const t0 = Date.now(); await pg.exec(`CREATE TABLE grande AS SELECT g id, md5(g::text) t FROM generate_series(1,50000) g`); const gg = await P.crear('grande'); await P.restaurar(gg.id, 'RESTAURAR'); ok(`50 000 renglones (${Date.now() - t0} ms, ${Math.round(gg.bytes / 1024)} KB)`, await cp('grande') === 50000); await pg.close();
   } else console.log('Postgres: NO probado (falta PGLITE)');
 } catch (e) { mal++; console.log('ERROR', e); }

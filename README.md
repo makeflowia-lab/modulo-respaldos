@@ -9,9 +9,9 @@ Funciona con **Postgres** (Neon, Supabase, RDS, propia) y **SQLite**.
 
 Descarga esta carpeta, ponla dentro de tu proyecto y dile a tu modelo:
 
-> Tengo este módulo para crear y restaurar respaldos. Lee `modulo-respaldos/AGENTS.md` completo, revisa mi proyecto y
-> dime qué vas a hacer. Cuando te autorice, agrégalo como apartado «Respaldos» en mi Configuración, solo para quien
-> administra. Pruébalo primero con una copia de mi base y enséñame la evidencia.
+> Instala este módulo de respaldos en la sección de Configuración de mi SaaS. Lee `modulo-respaldos/AGENTS.md` completo,
+> revisa mi proyecto y dime qué vas a hacer. Cuando te autorice, agrégalo como apartado «Respaldos» con su bitácora
+> inmutable, solo para quien administra. Pruébalo primero con una copia de mi base y enséñame la evidencia.
 
 ## Qué hace
 
@@ -20,6 +20,9 @@ Descarga esta carpeta, ponla dentro de tu proyecto y dile a tu modelo:
 - **Probar:** restaura de verdad, compara renglón por renglón y deshace. Tu base queda igual.
 - **Restaurar:** muestra antes qué vuelve y qué se quita, pide escribir RESTAURAR, guarda una copia automática de cómo
   estaba y, si algo no coincide, deshace todo.
+
+- **Bitácora inmutable:** quién, qué, cómo y cuándo de cada movimiento, aunque falle. La base rechaza modificarla, borrarla
+  o vaciarla; restaurar no la toca, y cada renglón va sellado con el anterior para delatar cualquier alteración.
 
 ## Ver el ejemplo
 
@@ -36,6 +39,9 @@ En Windows con Node 22.13 o más nuevo, y con el laboratorio de la Clase 25 abie
   datos personales; define cuánto tiempo los guardas. El módulo no los borra.
 - El mensaje, los nombres de tablas y las cantidades del historial no van cifrados; los datos sí. Sin la clave no hay
   recuperación.
+- La bitácora registra los movimientos de este módulo, no cada cambio que hace tu app. Guarda nombre, navegador y origen
+  de quien administra: menciónalo en tu aviso de privacidad. Quien es dueño de la base puede quitar los disparadores o
+  eliminar la tabla, pero el apartado lo detecta.
 - Es un complemento: no sustituye los respaldos automáticos de tu proveedor.
 
 ## Licencia

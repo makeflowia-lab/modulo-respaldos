@@ -3,9 +3,49 @@
 import { Aviso } from './nucleo.mjs';
 const q = n => '"' + n.replace(/"/g, '""') + '"';
 
+const BIT = `CREATE SCHEMA IF NOT EXISTS respaldos;
+CREATE TABLE respaldos.bitacora(num bigint PRIMARY KEY, fecha text NOT NULL, usuario text NOT NULL, accion text NOT NULL, resultado text NOT NULL, respaldo text NOT NULL, detalle text NOT NULL, origen text NOT NULL, operacion text NOT NULL, previo text NOT NULL, sello text NOT NULL);
+CREATE FUNCTION respaldos.inmutable() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RAISE EXCEPTION 'La bitácora es inmutable: no se modifica, no se borra y no se vacía'; END $f$;
+CREATE TRIGGER inmutable_fila BEFORE UPDATE OR DELETE ON respaldos.bitacora FOR EACH ROW EXECUTE FUNCTION respaldos.inmutable();
+CREATE TRIGGER inmutable_tabla BEFORE TRUNCATE ON respaldos.bitacora FOR EACH STATEMENT EXECUTE FUNCTION respaldos.inmutable();
+ALTER TABLE respaldos.bitacora ENABLE ALWAYS TRIGGER inmutable_fila;
+ALTER TABLE respaldos.bitacora ENABLE ALWAYS TRIGGER inmutable_tabla`;
+/** SQL de instalación, por si el usuario de la app no puede crear tablas y lo corre quien administra la base. */
+export const SQL_BITACORA = BIT + ';';
+
+async function anotar(sql, hacer) {
+  await sql(`SELECT pg_advisory_xact_lock(720250101)`); // un renglón a la vez
+  const t = (await sql(`SELECT count(*)::int n FROM pg_trigger WHERE tgrelid='respaldos.bitacora'::regclass AND tgname IN ('inmutable_fila','inmutable_tabla') AND tgenabled='A'`))[0].n;
+  if (t !== 2) throw new Aviso('La protección de la bitácora está desactivada. No se hace nada hasta restablecerla.');
+  const u = (await sql('SELECT * FROM respaldos.bitacora ORDER BY num DESC LIMIT 1'))[0];
+  const f = await hacer(u ? { ...u, num: Number(u.num) } : null), c = ['num', 'fecha', 'usuario', 'accion', 'resultado', 'respaldo', 'detalle', 'origen', 'operacion', 'previo', 'sello'];
+  await sql(`INSERT INTO respaldos.bitacora(${c.join(',')}) VALUES(${c.map((x, i) => `$${i + 1}::text${x === 'num' ? '::bigint' : ''}`).join(',')})`, c.map(x => String(f[x])));
+  return f;
+}
+
 export function postgres(pool, { esquemas = ['public'], excluir = [] } = {}) {
-  const fuera = new Set(excluir.map(x => x.includes('.') ? x : 'public.' + x));
+  const fuera = new Set([...excluir.map(x => x.includes('.') ? x : 'public.' + x), 'respaldos.bitacora']);
+  let lista = false;
+  const conexion = async fn => {
+    const c = pool.connect ? await pool.connect() : pool, sql = async (t, p) => (await c.query(t, p)).rows; let fallo;
+    try { await sql('BEGIN'); const r = await fn(sql); await sql('COMMIT'); return r; }
+    catch (e) {
+      try { await sql('ROLLBACK'); } catch (x) { fallo = x; }
+      if (e.code === '42501') throw new Aviso('El usuario de la base no puede preparar o usar la bitácora. Quien administra la base debe correr SQL_BITACORA y dar permiso de leer y agregar.');
+      throw e;
+    } finally { if (pool.connect) c.release(fallo); }
+  };
+  const preparar = async () => {
+    if (lista) return;
+    await conexion(async sql => {
+      await sql('SELECT pg_advisory_xact_lock(720250101)');
+      if (!(await sql(`SELECT to_regclass('respaldos.bitacora')::text t`))[0].t) for (const x of BIT.split(/;\n/)) await sql(x);
+    });
+    lista = true;
+  };
   return {
+    async anotar(hacer) { await preparar(); return conexion(sql => anotar(sql, hacer)); },
+    async leerBitacora() { await preparar(); return conexion(async sql => (await sql('SELECT * FROM respaldos.bitacora')).map(x => ({ ...x, num: Number(x.num) }))); },
     async transaccion({ escribe, deshacer = false }, fn) {
       const c = pool.connect ? await pool.connect() : pool, sql = async (t, p) => (await c.query(t, p)).rows;
       let fallo = null;
@@ -15,7 +55,7 @@ export function postgres(pool, { esquemas = ['public'], excluir = [] } = {}) {
         await sql(`SELECT set_config('timezone','UTC',true),set_config('datestyle','ISO, YMD',true),set_config('intervalstyle','postgres',true),set_config('extra_float_digits','1',true),set_config('row_security','off',true),set_config('lock_timeout','5000',true)`);
         const mapa = await estructura(sql, esquemas, fuera);
         if (escribe) { exige(mapa); if (mapa.tablas.length) await sql(`LOCK TABLE ${mapa.tablas.map(t => 'ONLY ' + t.sql).join(',')} IN SHARE ROW EXCLUSIVE MODE`); await sql('SET CONSTRAINTS ALL DEFERRED'); }
-        const r = await fn({ leer: () => leer(sql, mapa), escribir: s => escribir(sql, mapa, s) });
+        const r = await fn({ leer: () => leer(sql, mapa), escribir: s => escribir(sql, mapa, s), anotar: h => anotar(sql, h) });
         // las reglas diferidas se revisan aquí, también en la prueba que se deshace
         if (escribe) await sql('SET CONSTRAINTS ALL IMMEDIATE');
         if (deshacer) await sql('ROLLBACK');

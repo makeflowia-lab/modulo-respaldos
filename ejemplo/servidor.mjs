@@ -18,10 +18,10 @@ if (!fs.existsSync(fk)) fs.writeFileSync(fk, crypto.randomBytes(32).toString('he
 const respaldos = crearRespaldos({
   clave: fs.readFileSync(fk, 'utf8').trim(),
   almacen: carpeta(path.join(casa, 'historial')),
-  base: sqlite(() => { if (!fs.existsSync(BASE)) throw new Aviso('No encuentro la clínica. Abre primero el laboratorio.'); return new DatabaseSync(BASE); }),
+  base: sqlite(() => { if (!fs.existsSync(BASE)) throw new Aviso('No encuentro la clínica. Abre primero el laboratorio.'); return new DatabaseSync(BASE); }, { bitacora: () => new DatabaseSync(path.join(casa, 'bitacora.db')) }), // aparte: el laboratorio borra su base al reiniciar
 });
 // en tu app, autorizar revisa la sesión y el rol
-const rutas = crearRutas({ respaldos, autorizar: () => 'Administración' });
+const rutas = crearRutas({ respaldos, autorizar: () => ({ nombre: 'Administración', id: 'demo', origen: 'esta computadora' }) });
 const HTML = `<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Configuración</title><link rel="icon" href="data:,">
 <style>body{margin:0;background:#ECEFF2;color:#111821;font:17px/1.5 "Segoe UI",system-ui,sans-serif;padding:28px 16px}main{max-width:920px;margin:auto}section{background:#F8FAFB;border:1px solid #C6CFD7;border-radius:8px;padding:24px;margin-top:18px}h1{margin:0;line-height:1.2}p{margin:4px 0}</style>
 <main><h1>Configuración</h1><p>Clínica veterinaria, datos ficticios</p><section id="respaldos"></section></main>

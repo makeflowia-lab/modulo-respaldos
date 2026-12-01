@@ -4,16 +4,32 @@ const q = n => '"' + n.replace(/"/g, '""') + '"';
 // solo se aceptan valores con la forma exacta que produce quote() de SQLite
 const VALOR = /^(NULL|-?\d+(\.\d+)?(e[+-]?\d+)?|-?9\.0e\+999|X'([0-9A-F]{2})*'|'([^'\0]|'')*')$/i;
 
-export function sqlite(abrir, { excluir = [] } = {}) {
+const T = 'respaldos_bitacora', COLS = ['num', 'fecha', 'usuario', 'accion', 'resultado', 'respaldo', 'detalle', 'origen', 'operacion', 'previo', 'sello'];
+const NO = "BEGIN SELECT RAISE(ABORT,'La bitácora es inmutable'); END";
+const GUARDAS = { modificar: `BEFORE UPDATE ON ${T} ${NO}`, borrar: `BEFORE DELETE ON ${T} ${NO}`, reemplazar: `BEFORE INSERT ON ${T} WHEN EXISTS(SELECT 1 FROM ${T} WHERE num=NEW.num) ${NO}` };
+function preparar(d) {
+  if (d.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(T)) return;
+  d.exec(`CREATE TABLE ${T}(${COLS.map(c => c === 'num' ? 'num INTEGER PRIMARY KEY' : c + ' TEXT NOT NULL').join(',')})`);
+  for (const [n, g] of Object.entries(GUARDAS)) d.exec(`CREATE TRIGGER ${T}_${n} ${g}`);
+}
+async function anotar(d, hacer) {
+  preparar(d);
+  for (const [n, g] of Object.entries(GUARDAS)) if (d.prepare("SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?").get(`${T}_${n}`)?.sql !== `CREATE TRIGGER ${T}_${n} ${g}`) throw new Aviso('La protección de la bitácora está desactivada. No se hace nada hasta restablecerla.');
+  const f = await hacer(d.prepare(`SELECT * FROM ${T} ORDER BY num DESC LIMIT 1`).get() || null);
+  d.prepare(`INSERT INTO ${T} VALUES(${COLS.map(() => '?').join(',')})`).run(...COLS.map(c => f[c])); return f;
+}
+
+/** bitacora: opcional, conexión a otra base para guardarla aparte. */
+export function sqlite(abrir, { excluir = [], bitacora } = {}) {
   let cola = Promise.resolve();
   const correr = async ({ escribe, deshacer = false }, fn) => {
     const d = abrir();
     try {
       d.exec('PRAGMA busy_timeout=4000'); d.exec('PRAGMA foreign_keys=ON');
       d.exec(escribe ? 'BEGIN IMMEDIATE' : 'BEGIN');
-      const mapa = estructura(d, new Set(excluir));
+      const mapa = estructura(d, new Set([...excluir, T]));
       if (escribe) { if (mapa.avisos.length) throw new Aviso(mapa.avisos.join(' ') + ' No se cambió nada.'); d.exec('PRAGMA defer_foreign_keys=ON'); }
-      const r = await fn({ leer: async () => leer(d, mapa), escribir: async s => escribir(d, mapa, s) });
+      const r = await fn({ leer: async () => leer(d, mapa), escribir: async s => escribir(d, mapa, s), anotar: h => bitacora ? aparte(h) : anotar(d, h) });
       if (escribe && d.prepare('PRAGMA foreign_key_check').all().length) throw new Aviso('Las relaciones entre tablas no quedarían completas. No se cambió nada.');
       d.exec(deshacer || !escribe ? 'ROLLBACK' : 'COMMIT');
       return r;
@@ -25,7 +41,18 @@ export function sqlite(abrir, { excluir = [] } = {}) {
       throw e;
     } finally { d.close(); }
   };
-  return { transaccion: (o, fn) => { const p = cola.then(() => correr(o, fn)); cola = p.catch(() => {}); return p; } };
+  const aparte = async (hacer, abre = bitacora) => {
+    const d = abre();
+    try { d.exec('PRAGMA busy_timeout=4000'); d.exec('BEGIN IMMEDIATE'); const f = await anotar(d, hacer); d.exec('COMMIT'); return f; }
+    catch (e) { try { d.exec('ROLLBACK'); } catch {} if (/locked|busy/i.test(e.message)) throw new Aviso('La base está ocupada. No se cambió nada; intenta en un momento.'); throw e; }
+    finally { d.close(); }
+  };
+  const turno = f => { const p = cola.then(f); cola = p.catch(() => {}); return p; };
+  return {
+    transaccion: (o, fn) => turno(() => correr(o, fn)),
+    anotar: h => turno(() => aparte(h, bitacora || abrir)),
+    leerBitacora: () => turno(async () => { const d = (bitacora || abrir)(); try { return d.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(T) ? d.prepare(`SELECT * FROM ${T}`).all() : []; } finally { d.close(); } }),
+  };
 }
 function estructura(d, fuera) {
   const l = d.prepare("SELECT name, type FROM pragma_table_list WHERE schema='main' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND type IN ('table','virtual','shadow') ORDER BY name").all();
