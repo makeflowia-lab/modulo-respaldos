@@ -70,7 +70,7 @@ export function crearRespaldos({ base, almacen, clave, maxMB = 50 }) {
     }
   }
   const exigeEsquema = (s, hoy) => { if (s.esquema !== hoy.esquema) throw new Aviso('La estructura de la base cambió desde ese respaldo (tablas o columnas). Vuelve primero a esa versión de las migraciones.'); };
-  const texto = t => String(t || '').replace(/\s+/g, ' ').trim().slice(0, 120) || 'Respaldo manual';
+  const texto = t => String(t || '').replace(/\s+/g, ' ').trim().slice(0, 120) || 'Base de datos completa';
   const api = {
     lista: async () => (await indice()).lista,
     crear: async (mensaje, usuario = null) => guardar(await base.transaccion({ escribe: false }, tx => tx.leer()), texto(mensaje), 'manual', usuario),

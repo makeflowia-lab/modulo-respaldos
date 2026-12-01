@@ -6,7 +6,7 @@ button{font:inherit;font-weight:600;padding:9px 14px;border:1px solid var(--b);b
 .p{background:var(--a);border-color:var(--a);color:#fff}.r{background:#B3261E;border-color:#B3261E;color:#fff}input{font:inherit;color:inherit;background:var(--f);padding:9px 12px;border:1px solid var(--b);border-radius:6px;min-width:0;width:100%}
 .l{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;align-items:center}.l input{flex:1 1 240px}.msg{margin-top:12px;padding:10px 14px;border:1px solid var(--b);border-radius:6px;background:var(--f)}.msg.ok{border-color:#1B7748}.msg.mal{border-color:#B3261E}
 ol{list-style:none;padding:0}li{display:flex;gap:14px;flex-wrap:wrap;justify-content:space-between;align-items:center;padding:14px 0;border-top:1px solid var(--b)}li>div:first-child{flex:1 1 300px;min-width:0;overflow-wrap:anywhere}li .l{margin:0}code{font-family:ui-monospace,Consolas,monospace;font-size:.85em}
-.mas{color:#1B7748;font-weight:700}.menos{color:#B3261E;font-weight:700}dialog{margin:auto;width:min(600px,94vw);max-height:90vh;overflow:auto;padding:24px;border:1px solid var(--b);border-radius:8px;background:var(--f);color:inherit}dialog::backdrop{background:rgb(17 24 33/.6)}table{width:100%;border-collapse:collapse;margin:12px 0}th,td{text-align:left;padding:5px 8px 5px 0;border-bottom:1px solid var(--b)}label{display:block;margin-top:16px}label input{margin-top:6px}[hidden]{display:none!important}`;
+.mas{color:#1B7748;font-weight:700}.menos{color:#B3261E;font-weight:700}dialog{margin:auto;width:min(600px,94vw);max-height:90vh;overflow:auto;padding:24px;border:1px solid var(--b);border-radius:8px;background:var(--f);color:inherit}dialog::backdrop{background:rgb(17 24 33/.6)}table{width:100%;border-collapse:collapse;margin:12px 0}th,td{text-align:left;padding:5px 8px 5px 0;border-bottom:1px solid var(--b)}label{display:block;margin-top:16px}label>input{margin-top:6px}label .l{margin-top:6px}[hidden]{display:none!important}`;
 const el = (t, p = {}, ...h) => { const e = Object.assign(document.createElement(t), p); e.append(...h.filter(x => x != null)); return e; };
 const cuenta = t => Object.entries(t).map(([k, n]) => `${k.replace(/^public\./, '')}: ${n}`).join(' · ');
 
@@ -21,8 +21,8 @@ export function montar(destino, { api = '/api/respaldos' } = {}) {
   const msg = el('p', { className: 'msg', hidden: true }); msg.setAttribute('role', 'status');
   const di = (t, c = '') => { msg.textContent = t; msg.className = 'msg ' + c; msg.hidden = false; };
   const ocupa = async (b, t, f) => { b.disabled = true; di(t); try { await f(); } catch (e) { di(e.message, 'mal'); } b.disabled = false; };
-  const campo = el('input', { maxLength: 120, placeholder: '¿Qué guardas? Ej.: antes de actualizar' }); campo.setAttribute('aria-label', 'Mensaje del respaldo');
-  const crear = el('button', { className: 'p', textContent: 'Crear respaldo' }), forma = el('form', { className: 'l' }, campo, crear), lista = el('ol');
+  const campo = el('input', { maxLength: 120, placeholder: 'Base de datos completa', autocomplete: 'off' });
+  const crear = el('button', { className: 'p', textContent: 'Crear respaldo' }), forma = el('form', {}, el('label', {}, 'Nombre del respaldo (opcional)', el('div', { className: 'l' }, campo, crear))), lista = el('ol');
   const titulo = el('h2'), cuerpo = el('div'), palabra = el('input', { autocomplete: 'off' }), rotulo = el('label', {}, 'Escribe RESTAURAR para confirmar', palabra);
   const si = el('button', { className: 'r', textContent: 'Restaurar' }), no = el('button', { textContent: 'Cancelar' }), dlg = el('dialog', {}, titulo, cuerpo, rotulo, el('div', { className: 'l' }, si, no));
   const cambios = c => {
@@ -48,7 +48,7 @@ export function montar(destino, { api = '/api/respaldos' } = {}) {
   forma.onsubmit = e => { e.preventDefault(); ocupa(crear, 'Copiando y comprobando…', async () => { const x = await pedir('crear', { mensaje: campo.value }); campo.value = ''; await ver(); di(`Respaldo #${x.num} guardado y comprobado.`, 'ok'); }); };
   palabra.oninput = () => { si.disabled = palabra.value !== 'RESTAURAR'; }; no.onclick = () => dlg.close();
   si.onclick = async () => { si.disabled = no.disabled = true; try { const x = await pedir('restaurar', { id: sel, palabra: palabra.value }); di(`Base restaurada a la versión #${x.num} y comprobada. Lo anterior quedó en la #${x.seguridad}.`, 'ok'); } catch (e) { di(e.message, 'mal'); } no.disabled = false; dlg.close(); ver().catch(() => {}); };
-  raiz.replaceChildren(el('h2', {}, 'Respaldos'), el('p', {}, 'Guarda una copia de tu base y vuelve a ella cuando la necesites.'), forma, msg, el('h3', {}, 'Historial'), lista, dlg);
+  raiz.replaceChildren(el('h2', {}, 'Respaldos'), el('p', {}, 'Cada respaldo copia toda tu base de datos, con todas sus tablas. Si no escribes un nombre, se pone solo.'), forma, msg, el('h3', {}, 'Historial'), lista, dlg);
   ver().catch(e => di(e.message, 'mal'));
   return () => { vivo = false; raiz.replaceChildren(); };
 }

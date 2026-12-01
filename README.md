@@ -15,7 +15,7 @@ Descarga esta carpeta, ponla dentro de tu proyecto y dile a tu modelo:
 
 ## Qué hace
 
-- **Crear respaldo:** copia todas las tablas en un mismo instante, la cifra (AES-256-GCM) y la lee de nuevo para comprobarla.
+- **Crear respaldo:** siempre de la base completa; el nombre es opcional. Copia todas las tablas en un mismo instante, la cifra (AES-256-GCM) y la lee de nuevo para comprobarla.
 - **Historial:** número, código, mensaje, quién, cuándo y qué cambió (+ / −). En GitHub, cada respaldo queda en commits (archivo e historial).
 - **Probar:** restaura de verdad, compara renglón por renglón y deshace. Tu base queda igual.
 - **Restaurar:** muestra antes qué vuelve y qué se quita, pide escribir RESTAURAR, guarda una copia automática de cómo
@@ -37,6 +37,11 @@ En Windows con Node 22.13 o más nuevo, y con el laboratorio de la Clase 25 abie
 - El mensaje, los nombres de tablas y las cantidades del historial no van cifrados; los datos sí. Sin la clave no hay
   recuperación.
 - Es un complemento: no sustituye los respaldos automáticos de tu proveedor.
+
+## Licencia
+
+MIT. Úsalo, modifícalo y compártelo conservando el aviso de `LICENSE`. Se entrega sin garantía: pruébalo con una copia
+de tu base antes de confiar en él.
 
 ## Pruebas
 
