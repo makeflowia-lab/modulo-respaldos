@@ -16,7 +16,7 @@ Descarga esta carpeta, ponla dentro de tu proyecto y dile a tu modelo:
 ## Qué hace
 
 - **Crear respaldo:** copia todas las tablas en un mismo instante, la cifra (AES-256-GCM) y la lee de nuevo para comprobarla.
-- **Historial:** número, código, mensaje, quién, cuándo y qué cambió (+ / −). En GitHub, cada respaldo es un commit.
+- **Historial:** número, código, mensaje, quién, cuándo y qué cambió (+ / −). En GitHub, cada respaldo queda en commits (archivo e historial).
 - **Probar:** restaura de verdad, compara renglón por renglón y deshace. Tu base queda igual.
 - **Restaurar:** muestra antes qué vuelve y qué se quita, pide escribir RESTAURAR, guarda una copia automática de cómo
   estaba y, si algo no coincide, deshace todo.
